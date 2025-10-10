@@ -61,4 +61,4 @@ For other use cases:
 | 12V | 0 - 3.6V | 9.0 - 13.2V |
 | 24V | 0 - 7.2V | 18.0 - 26.4V |
 
-📚 **Learn more**: [Controllino Learning Resources](https://controllino.biz/controllino/learning/)
+📚 **Learn more**: [Controllino Learning Resources](https://www.controllino.com/tutorials/)
