@@ -1,6 +1,6 @@
 # Controllino Hintpad
 
-Arduino sketch for Controllino MINI/MAXI/MEGA boards that enables Hintpad-I/O communication via USB serial port.
+Arduino sketch for Controllino MINI/MAXI/MEGA boards that enables Hintpad-I/O communication via USB serial port and, on MAXI/MEGA, via Ethernet (see [Ethernet](#ethernet-maxi--mega)).
 
 ## Quick Start
 
@@ -41,6 +41,61 @@ Follow the [official installation guide](https://github.com/CONTROLLINO-PLC/CONT
    #define CMODL 2  // 1=MINI, 2=MAXI, 3=MEGA
    ```
 4. Compile and upload to your board
+
+## Ethernet (MAXI / MEGA)
+
+On the MAXI and MEGA the sketch also runs over LAN, in parallel to USB serial. The MINI has no Ethernet port, so on the MINI only USB serial is used.
+
+### Setup
+1. Connect the Controllino to the LAN and upload the sketch. On boot it uses DHCP. If DHCP fails, it falls back to the static IP `192.168.0.177`.
+2. Open the Serial Monitor (9600 baud) to see the IP (`ETH IP: …`), or send `<NETINFO>`.
+3. Open `http://<controllino-ip>/` in a browser to reach the settings page.
+
+### Controllino inputs → Hintpad
+Every debounced input change is sent to Hintpad as a [room event](https://support.spielarchitekten.de/portal/de/kb/articles/feedback-von-r%C3%A4tseln-mit-hilfe-der-api-erhalten-und-verarbeiten):
+
+```
+POST http://<hintpad-ip>:4010/api/external-logs
+{"data":{"content":"<text>","origin":"Controllino"}}
+```
+
+- On the settings page, enter the Hintpad IP. Leave it empty to turn reporting off.
+- For each input you can set the text sent on HIGH and the text sent on LOW. If a field is empty, the serial text is sent (for example `[A3,1]`). If a field is `-`, nothing is sent.
+- In Hintpad (Advanced → API), create a room event and use that text as its trigger.
+- Use **Send test event** to check the connection. It uses the saved settings.
+
+### Hintpad outgoing room events → Controllino outputs
+Set the Hintpad outgoing room event to `POST http://<controllino-ip>/` with any JSON body, for example `{"event":"magnet_off"}`.
+
+On the settings page you can define up to 24 rules. Each rule has a **trigger text**, an **output** (`D0…`, `R0…`) and an **action**:
+
+| Action | Effect |
+|--------|--------|
+| Off / On | switches the output |
+| Toggle | inverts the output |
+| Pulse | switches the output on, then off again after *Pulse ms* (default 1000) |
+
+Every rule whose trigger text appears anywhere in the request body or URL is executed. Matching is a partial match, so use distinct texts: the trigger `door` would also match `door_2`.
+
+Serial-style commands inside the body work without any rule, for example `{"cmd":"<22,1>"}` or `<RESET CONTROLLINO>`.
+
+The Controllino answers `{"ok":true,"matched":<number of executed commands>}`.
+
+### Other endpoints
+| Route | Description |
+|-------|-------------|
+| `GET /` | settings page |
+| `GET /cfg` · `POST /cfg` | read/save configuration (JSON / form-urlencoded) |
+| `GET /state` | current input/output states as JSON |
+| `POST /test` | sends a test room event to Hintpad |
+
+### Serial commands
+- `<NETINFO>`: prints the IP and Hintpad settings.
+- `<NETRESET>`: resets the network to DHCP, in case the Controllino can no longer be reached. Event settings are kept.
+
+> ⚠️ The settings page has no password. Run the Controllino in a closed escape-room network only.
+
+All settings are stored in EEPROM and survive power loss and firmware updates. To reset everything to defaults, change `CFG_MAGIC` in `ethfunc.h`.
 
 ## Hardware Configuration
 

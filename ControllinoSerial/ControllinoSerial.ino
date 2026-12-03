@@ -6,6 +6,7 @@
 
   -> Send serial data to the Controllino in order to switch pins/relays on and off
   -> Controllino reports HIGH and LOW reads from input pins to Hintpad via serial connection
+  -> MAXI/MEGA: the same works via Ethernet (Hintpad room events), see ethfunc.h
 
   Controllino PinOut sheets: https://controllino.biz/downloads/
 
@@ -37,9 +38,14 @@
             - code cleanup
   - v1.2.7: - added 'report input' function
   - v1.2.8: - fixed MINI A4-A5 startup pin report
+  - v1.3.0: - Ethernet support for MAXI/MEGA (see ethfunc.h):
+              inputs are sent to Hintpad as room events,
+              Hintpad outgoing room events switch outputs,
+              settings web page on http://<controllino-ip>/
+            - serial commands <NETINFO> and <NETRESET>
 */
 
-String currentVersion = "1.2.8";
+String currentVersion = "1.3.0";
 
 #include <Controllino.h>
 
@@ -48,7 +54,7 @@ String currentVersion = "1.2.8";
 // 1 = MINI
 // 2 = MAXI
 // 3 = MEGA
-#define CMODL 1
+#define CMODL 3
 // ****************************** //
 
 #if CMODL == 1
@@ -124,6 +130,7 @@ int doDebounce [iocount3]; // button input debounce flags
 const int debounceTime = 250; // in ms
 
 #include "swfunc.h"
+#include "ethfunc.h"
 #include "listenerfunc.h"
 
 void setup() {
@@ -160,10 +167,12 @@ void setup() {
 #endif
 
   reportInputs(); // reporting input pin states on startup once
-  
+
+  ethSetup(); // Ethernet (MAXI/MEGA only), may wait a few seconds for DHCP
 }
 
 void loop() {
   listenSerial();
   listenPins();
+  ethLoop();
 }

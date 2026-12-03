@@ -5,6 +5,10 @@
    internal function call codes:
    - 999: reset/report input pin states
 
+   serial-only commands (Ethernet models):
+   - <NETINFO>   print IP / Hintpad settings
+   - <NETRESET>  reset network settings to DHCP
+
 */
 
 #include <Arduino.h>
@@ -28,60 +32,55 @@ String typeOf(char* a) {
   String theStr = "char";
   return theStr;
 }
+
+// writes the label printed on the device (e.g. "A3", "I17", "IN0") for input i
+void inputLabel(int i, char* out) {
+  sprintf(out, "A%d", i); // default
+
+  if (CMODL == 1) { // MINI
+    if (i == 6) strcpy(out, "IN0");
+    if (i == 7) strcpy(out, "IN1");
+  }
+
+  if (CMODL == 2) { // MAXI
+    if (i == 10) strcpy(out, "IN0");
+    if (i == 11) strcpy(out, "IN1");
+  }
+
+  if (CMODL == 3) { // MEGA
+    if (i >= 16 && i <= 18) sprintf(out, "I%d", i);
+    if (i == 19) strcpy(out, "IN0");
+    if (i == 20) strcpy(out, "IN1");
+  }
+}
+
+// reads input i, incl. analog mapping on the MINI
+int readInput(int i) {
+  int val = digitalRead(inputA[i]);
+
+  // ANALOG INPUT MAPPING
+  // when using MINI, read A4 and A5 (analog only!) again
+  // and convert them to digital HIGH/LOW values, using a threshold
+  if (CMODL == 1) {
+    if  (i >= 4 && i <= 5) {
+      int aInput  = analogRead (inputA[i]) ; // temporarily store the analog input value
+      int aThreshold = 700; // the HIGH/LOW treshold of the analog pin
+      val = (aInput >= aThreshold) ? HIGH : LOW;
+    }
+  }
+  return val;
+}
+
 void reportInputs() {
   for (int i = 0; i < iocount3; i++) {
-    
-    inputVal[i] = digitalRead(inputA[i]);
-    
+    inputVal[i] = readInput(i);
 
-    // ANALOG INPUT MAPPING
-    // when using MINI, read A4 and A5 (analog only!) again
-    // and convert them to digital HIGH/LOW values, using a threshold
-    if (CMODL == 1) {
-      if  (i >= 4 && i <= 5) {
-        int aInput  = analogRead (inputA[i]) ; // temporarily store the analog input value
-        int aThreshold = 700; // the HIGH/LOW treshold of the analog pin
-        if (aInput >= aThreshold) {
-          inputVal[i] = HIGH;
-        } else {
-          inputVal[i] = LOW;
-        }
-      }
-    }
+    char label[6];
+    inputLabel(i, label);
+    String serString = "[";
+    serString += label;
+    serString += (inputVal[i] == HIGH) ? ",1]" : ",0]";
 
-    
-    String serString;
-    serString = "[A"; // default
-    serString += i;   // default
-
-    if (CMODL == 1) { // MINI
-      if (i == 6) serString = "[IN0";
-      if (i == 7) serString = "[IN1";
-    }
-
-    if (CMODL == 2) { // MAXI
-      if (i == 10) serString = "[IN0";
-      if (i == 11) serString = "[IN1";
-    }
-
-    if (CMODL == 3) { // MEGA
-      if (i >= 16 && i <= 18) {
-        serString = "[I";
-        serString += i;
-      }
-      if (i == 19) serString = "[IN0";
-      if (i == 20) serString = "[IN1";
-    }
-
-    if (inputVal[i] == HIGH ) {
-      // report HIGH
-      serString += ",1]";
-    } else {
-      // report LOW
-      serString += ",0]";
-    }
-
-    
     Serial.println(serString);
   }
 }
@@ -95,10 +94,10 @@ void showParsedData() {
   }
 }
 
-void parseData (int *theMessage) {
+void parseData (char *buf, int *theMessage) {
   // split the data into its parts using strtok
   char * strtokIndx; // this is used by strtok() as an index
-  strtokIndx = strtok(receivedChars, ",");  // get the first part
+  strtokIndx = strtok(buf, ",");  // get the first part
 
   String tmpStrtok = String(strtokIndx);
 
@@ -132,6 +131,55 @@ void clearData () {
     receivedChars[i] = (char)0;
 }
 
+// executes one command (content between < and >), from serial or Ethernet
+void handleCommand(char *buf, bool fromSerial) {
+  (void)fromSerial; // unused on the MINI
+#ifdef ETH_ENABLED
+  if (fromSerial && strstr(buf, "NETINFO")) {
+    ethPrintInfo();
+    return;
+  }
+  if (fromSerial && strstr(buf, "NETRESET")) {
+    ethResetNetwork();
+    return;
+  }
+#endif
+
+  parseData (buf, &inMessage[0]);
+
+  if (inMessage[0] == 999) {
+    reportInputs();
+    inMessage[0] = 0;
+    inMessage[1] = 0;
+    inMessage[2] = 0;
+    return;
+  }
+
+  // find output-pin in arrays
+  int outputPin = inMessage[0];
+  int outputType = 0; // 0=None[default], 1=Digital, 2=Relay
+  int newValue = inMessage[1];
+  int posInArray = 0;
+
+  // try to find the pin in the relay pin list
+  for (int i = 0; i < iocount2; i++) {
+    if (outputR[i] == outputPin) {
+      outputType = 2; // it's a relay!
+      posInArray = i;
+    }
+  }
+
+  // also go through outputD even if we already have found a relay
+  // ~~> on the MINI, D and R pins are the same
+  for (int j = 0; j < iocount1; j++) {
+    if (outputD[j] == outputPin) {
+      outputType = 1; // it's a digital pin!
+      posInArray = j;
+    }
+  }
+  turnDR ( outputPin, newValue, outputType, posInArray ); // see swfunc.h
+}
+
 void listenSerial() {
   static boolean recvInProgress = false; // used to ignore inputs without start and end markers
   static byte ndx = 0;
@@ -152,41 +200,8 @@ void listenSerial() {
         recvInProgress = false;
         ndx = 0;
         newData = true;
-        parseData (&inMessage[0]);
-
-        //Serial.println (inMessage[0]);
-        if (inMessage[0] == 999) {
-          reportInputs();
-          inMessage[0] = 0;
-          inMessage[1] = 0;
-          inMessage[2] = 0;
-          clearData ();
-          return;
-        }
-
-        // find output-pin in arrays
-        int outputPin = inMessage[0];
-        int outputType = 0; // 0=None[default], 1=Digital, 2=Relay
-        int newValue = inMessage[1];
-        int posInArray = 0;
-
-        // try to find the pin in the relay pin list
-        for (int i = 0; i < iocount2; i++) {
-          if (outputR[i] == outputPin) {
-            outputType = 2; // it's a relay!
-            posInArray = i;
-          }
-        }
-
-        // also go through outputD even if we already have found a relay
-        // ~~> on the MINI, D and R pins are the same
-        for (int j = 0; j < iocount1; j++) {
-          if (outputD[j] == outputPin) {
-            outputType = 1; // it's a digital pin!
-            posInArray = j;
-          }
-        }
-        turnDR ( outputPin, newValue, outputType, posInArray ); // see swfunc.h
+        handleCommand(receivedChars, true);
+        newData = false;
         clearData (); // we're done
       }
     } else if (rc == startMarker) {
@@ -196,52 +211,15 @@ void listenSerial() {
 }
 
 void listenPins () {
-
-
-
-  
-  // listen for inputs on A0 - AX and send event string via serial
+  // listen for inputs on A0 - AX and send event string via serial (and Ethernet)
   for (int i = 0; i < iocount3; i++) {
-    String serString;
-    serString = "[A"; // default
-    serString += i;   // default
+    char label[6];
+    inputLabel(i, label);
+    String serString = "[";
+    serString += label;
 
-    if (CMODL == 1) { // MINI
-      if (i == 6) serString = "[IN0";
-      if (i == 7) serString = "[IN1";
-    }
+    inputVal[i] = readInput(i);
 
-    if (CMODL == 2) { // MAXI
-      if (i == 10) serString = "[IN0";
-      if (i == 11) serString = "[IN1";
-    }
-
-    if (CMODL == 3) { // MEGA
-      if (i >= 16 && i <= 18) {
-        serString = "[I";
-        serString += i;
-      }
-      if (i == 19) serString = "[IN0";
-      if (i == 20) serString = "[IN1";
-    }
-
-    inputVal[i] = digitalRead(inputA[i]);
-
-    // ANALOG INPUT MAPPING
-    // when using MINI, read A4 and A5 (analog only!) again
-    // and convert them to digital HIGH/LOW values, using a threshold
-    if (CMODL == 1) {
-      if  (i >= 4 && i <= 5) {
-        int aInput  = analogRead (inputA[i]) ; // temporarily store the analog input value
-        int aThreshold = 700; // the HIGH/LOW treshold of the analog pin
-        if (aInput >= aThreshold) {
-          inputVal[i] = HIGH;
-        } else {
-          inputVal[i] = LOW;
-        }
-      }
-    }
-    
     // debounce inputs
     if (inputVal[i] == HIGH ) {
       if (doDebounce[i] == false && isSent[i] == false) {
@@ -254,6 +232,7 @@ void listenPins () {
         isSent[i] = true;
         serString += ",1]";
         Serial.println(serString); // REPORT via serial
+        ethReportInput(i, 1);      // REPORT via Ethernet (see ethfunc.h)
         btnCounter += 1;
       }
     } else if (inputVal[i] == LOW && isSent[i] == true) {
@@ -267,6 +246,7 @@ void listenPins () {
         doDebounce[i] = false;
         serString += ",0]";
         Serial.println(serString); // REPORT via serial
+        ethReportInput(i, 0);      // REPORT via Ethernet (see ethfunc.h)
       }
     }  else {
       debounceMS[i] = millis();
