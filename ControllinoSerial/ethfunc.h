@@ -36,7 +36,7 @@ void inputLabel(int i, char* out);
 #define CONTROLLINO_ETHERNET_CHIP_SELECT 70
 #endif
 
-#define CFG_MAGIC    0xC7A1  // change to force a reset to defaults
+#define CFG_MAGIC    0xC7A2  // change to force a reset to defaults
 #define CFG_STR      32      // max. text length incl. terminator
 #define MAX_INPUTS   21
 #define MAX_RULES    24
@@ -187,14 +187,51 @@ void ethDefaults() {
   memcpy(net.dns, gw, 4);
   net.hpPort = 4010;
   strcpy(net.origin, "Controllino");
-  EEPROM.put(ADDR_NET, net);
 
+  // Clearing the tables takes several seconds (EEPROM writes are slow).
+  // The magic number is written LAST, so a reset in between (e.g. opening the
+  // Serial Monitor right after upload) simply restarts the initialisation.
+  Serial.println(F("ETH: initialising settings in EEPROM..."));
+  EEPROM.put(ADDR_NET, (uint16_t)0);
   InEvt e;
   memset(&e, 0, sizeof(e));
   for (int i = 0; i < MAX_INPUTS; i++) EEPROM.put(ADDR_IN + i * sizeof(InEvt), e);
   Rule r;
   memset(&r, 0, sizeof(r));
   for (int i = 0; i < MAX_RULES; i++) EEPROM.put(ADDR_RULE + i * sizeof(Rule), r);
+  net.magic = 0;
+  EEPROM.put(ADDR_NET, net);
+  net.magic = CFG_MAGIC;
+  EEPROM.put(ADDR_NET, net.magic);
+}
+
+// treats unprogrammed (0xFF) or otherwise corrupt EEPROM text as empty
+void cleanStr(char *s) {
+  s[CFG_STR - 1] = 0;
+  for (char *p = s; *p; p++) {
+    if ((uint8_t)*p < 32 || (uint8_t)*p == 0xFF) {
+      s[0] = 0;
+      return;
+    }
+  }
+}
+
+void loadIn(int i, InEvt &e) {
+  EEPROM.get(ADDR_IN + i * sizeof(InEvt), e);
+  cleanStr(e.hi);
+  cleanStr(e.lo);
+}
+
+// invalid rules are disabled, so garbage can never address a non-existing output
+void loadRule(int i, Rule &r) {
+  EEPROM.get(ADDR_RULE + i * sizeof(Rule), r);
+  cleanStr(r.trig);
+  if (!((r.type == 1 && r.idx < iocount1) || (r.type == 2 && r.idx < iocount2))) {
+    r.type = 0;
+    r.idx = 0;
+  }
+  if (r.action > 3) r.action = 1;
+  if (r.ms > 60000) r.ms = 1000;
 }
 
 void ethPrintInfo() {
@@ -252,6 +289,8 @@ void ethStart() {
 void ethSetup() {
   EEPROM.get(ADDR_NET, net);
   if (net.magic != CFG_MAGIC) ethDefaults();
+  cleanStr(net.origin);
+  if (net.dhcp > 1) net.dhcp = 1;
   for (int i = 0; i < iocount1 + iocount2; i++) pulseOn[i] = false;
   ethStart();
 }
@@ -292,7 +331,7 @@ bool sendToHintpad(const char *content) {
 void ethReportInput(int i, int value) {
   if (!ethUp || !hpEnabled()) return;
   InEvt e;
-  EEPROM.get(ADDR_IN + i * sizeof(InEvt), e);
+  loadIn(i, e);
   char *s = value ? e.hi : e.lo;
   s[CFG_STR - 1] = 0;
   if (!strcmp(s, "-")) return; // disabled
@@ -359,8 +398,7 @@ int processRoomEvent(const char *path, const char *body) {
   int n = runInlineCommands(body);
   Rule r;
   for (int i = 0; i < MAX_RULES; i++) {
-    EEPROM.get(ADDR_RULE + i * sizeof(Rule), r);
-    r.trig[CFG_STR - 1] = 0;
+    loadRule(i, r);
     if (!r.trig[0] || !r.type) continue;
     if (strstr(path, r.trig) || strstr(body, r.trig)) {
       runRule(r);
@@ -451,8 +489,7 @@ void sendConfig(Print &o) {
   o.print(F(",\"ins\":["));
   for (int i = 0; i < iocount3; i++) {
     InEvt e;
-    EEPROM.get(ADDR_IN + i * sizeof(InEvt), e);
-    e.hi[CFG_STR - 1] = e.lo[CFG_STR - 1] = 0;
+    loadIn(i, e);
     char lb[6];
     inputLabel(i, lb);
     if (i) o.print(',');
@@ -478,8 +515,7 @@ void sendConfig(Print &o) {
   bool first = true;
   for (int i = 0; i < MAX_RULES; i++) {
     Rule r;
-    EEPROM.get(ADDR_RULE + i * sizeof(Rule), r);
-    r.trig[CFG_STR - 1] = 0;
+    loadRule(i, r);
     if (!r.trig[0]) continue;
     if (!first) o.print(',');
     first = false;
@@ -530,7 +566,7 @@ void applyField(const char *k, const char *v) {
     if (n < 0 || n >= iocount3) return;
     InEvt e;
     int addr = ADDR_IN + n * sizeof(InEvt);
-    EEPROM.get(addr, e);
+    loadIn(n, e);
     strlcpy(k[1] == 'h' ? e.hi : e.lo, v, CFG_STR);
     EEPROM.put(addr, e); // only changed bytes are written
   }
@@ -539,7 +575,7 @@ void applyField(const char *k, const char *v) {
     if (n < 0 || n >= MAX_RULES) return;
     Rule r;
     int addr = ADDR_RULE + n * sizeof(Rule);
-    EEPROM.get(addr, r);
+    loadRule(n, r);
     switch (k[1]) {
       case 't': strlcpy(r.trig, v, CFG_STR); break;
       case 'o': parseOut(v, r.type, r.idx); break;
