@@ -58,12 +58,13 @@ Every input change is sent to Hintpad as a [room event](https://support.spielarc
 
 ```
 POST http://<hintpad-ip>:4010/api/external-logs
-{"data":{"content":"<text>","origin":"Controllino"}}
+{"data":{"content":"<text>","origin":"CTRL-Lobby"}}
 ```
 
 - By default `<text>` is the same as on the serial port, for example `[A3,1]`. Input events are always sent.
 - `<RESET CONTROLLINO>`, from either serial or LAN, and the startup also send the state of every input, just like over USB.
 - Hintpad IP: if the field is empty (the default), the Controllino uses the detected Hintpad. Enter an IP only to override it.
+- **Device name** is sent as `origin` and always starts with `CTRL`, so Hintpad can identify all Controllino messages. If the field is empty the name is `CTRL`; entering `Lobby` gives `CTRL-Lobby`.
 - In the collapsible **Inputs** section of the settings page you can replace the text for HIGH and LOW per input. An empty field means the default text.
 - In Hintpad (Advanced → API), create a room event and use that text as its trigger.
 - **Debounce ms** (per input, default 250, range 0–5000): how long an input must stay stable before a change is reported (via USB and LAN). Lower it for fast, clean signals; keep it higher for mechanical contacts that bounce. On the MINI, change `debounceDefault` in the sketch instead.
@@ -96,6 +97,7 @@ The Controllino answers `{"ok":true,"matched":<number of executed commands>}`.
 |-------|-------------|
 | `GET /` | settings page (the **?** button opens the help page) |
 | `GET /help` | help page |
+| `/ctrlname` | device name as plain text, e.g. `CTRL-Lobby` (GET or POST) |
 | `GET /cfg` · `POST /cfg` | read/save configuration (JSON / form-urlencoded) |
 | `GET /state` | current input/output states as JSON |
 | `POST /test` | sends a test room event to Hintpad |

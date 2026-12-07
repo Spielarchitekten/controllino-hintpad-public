@@ -4,6 +4,7 @@
    - Inputs  -> Hintpad: every input change is sent as a room event
                 POST http://<hintpad>:4010/api/external-logs
                 {"data":{"content":"<text>","origin":"<name>"}}
+                <name> is always "CTRL" or "CTRL-<user part>", e.g. "CTRL-Lobby"
                 default text = serial text, e.g. [A3,1]; can be overridden per input.
                 <RESET CONTROLLINO> and startup send all input states.
                 Hintpad address: set on the settings page, or (plug and play)
@@ -19,6 +20,7 @@
    HTTP routes:
      GET  /        settings page
      GET  /help    help page
+     *    /ctrlname  device name as plain text, e.g. CTRL-Lobby
      GET  /cfg     configuration as JSON
      POST /cfg     save configuration (form-urlencoded)
      GET  /state   current input/output states as JSON
@@ -50,6 +52,8 @@ void clearIrqLatch(int k);
 #define MAX_INPUTS   21
 #define MAX_RULES    24
 #define HTTP_TIMEOUT 1500    // ms
+#define NAME_PREFIX  "CTRL"  // every device name starts with this
+#define NAME_USER_MAX 26     // max. length of the user part ("CTRL-" + 26 = 31)
 
 struct NetCfg {
   uint16_t magic;
@@ -58,7 +62,7 @@ struct NetCfg {
   uint8_t  ip[4], mask[4], gw[4], dns[4]; // keep these 4 together (compared with memcmp)
   uint8_t  hp[4];                         // Hintpad IP, 0.0.0.0 = reporting off
   uint16_t hpPort;
-  char     origin[CFG_STR];
+  char     origin[CFG_STR]; // user part of the device name, without "CTRL-"
 };
 
 struct InEvt {   // room event texts per input
@@ -224,7 +228,7 @@ void ethDefaults() {
   memcpy(net.gw, gw, 4);
   memcpy(net.dns, gw, 4);
   net.hpPort = 4010;
-  strcpy(net.origin, "Controllino");
+  net.origin[0] = 0; // device name "CTRL"
 
   // Clearing the tables takes several seconds (EEPROM writes are slow).
   // The magic number is written LAST, so a reset in between (e.g. opening the
@@ -292,6 +296,27 @@ void saveExt() {
   EEPROM.put(ADDR_EXT, ext); // only changed bytes are written
 }
 
+// stores the user part of the device name; a typed "CTRL-" prefix is removed
+void setNameUser(const char *v) {
+  while (*v == ' ') v++;
+  if (!strncasecmp(v, NAME_PREFIX, strlen(NAME_PREFIX))) {
+    v += strlen(NAME_PREFIX);
+    while (*v == '-' || *v == ' ' || *v == '_') v++;
+  }
+  strlcpy(net.origin, v, NAME_USER_MAX + 1);
+  int n = strlen(net.origin);
+  while (n && net.origin[n - 1] == ' ') net.origin[--n] = 0;
+}
+
+// full device name: "CTRL" or "CTRL-<user part>"
+void deviceName(char *out) { // out: CFG_STR bytes
+  strcpy(out, NAME_PREFIX);
+  if (net.origin[0]) {
+    strcat(out, "-");
+    strlcat(out, net.origin, CFG_STR);
+  }
+}
+
 void loadIn(int i, InEvt &e) {
   EEPROM.get(ADDR_IN + i * sizeof(InEvt), e);
   cleanStr(e.hi);
@@ -311,6 +336,10 @@ void loadRule(int i, Rule &r) {
 }
 
 void ethPrintInfo() {
+  char name[CFG_STR];
+  deviceName(name);
+  Serial.print(F("ETH name: "));
+  Serial.println(name);
   Serial.print(F("ETH IP: "));
   Serial.print(Ethernet.localIP());
   Serial.print(net.dhcp ? F(" (DHCP)") : F(" (static)"));
@@ -370,6 +399,8 @@ void ethSetup() {
   loadDebounce();
   loadExt();
   cleanStr(net.origin);
+  if (!strcmp(net.origin, "Controllino")) net.origin[0] = 0; // old default -> "CTRL"
+  setNameUser(net.origin); // normalise names saved by older versions
   if (net.dhcp > 1) net.dhcp = 1;
   for (int i = 0; i < iocount1 + iocount2; i++) pulseOn[i] = false;
   ethStart();
@@ -392,7 +423,9 @@ bool sendToHintpad(const char *content) {
   }
   hpFailed = false;
   // {"data":{"content":"...","origin":"..."}}
-  int len = 31 + jsonLen(content) + jsonLen(net.origin);
+  char name[CFG_STR];
+  deviceName(name);
+  int len = 31 + jsonLen(content) + jsonLen(name);
   BufPrint o(h);
   o.print(F("POST /api/external-logs HTTP/1.1\r\nHost: "));
   printIP(o, hp);
@@ -403,7 +436,7 @@ bool sendToHintpad(const char *content) {
   o.print(F("\r\nConnection: close\r\n\r\n{\"data\":{\"content\":"));
   printJson(o, content);
   o.print(F(",\"origin\":"));
-  printJson(o, net.origin);
+  printJson(o, name);
   o.print(F("}}"));
   o.flush();
   // give Hintpad a moment to answer, but never block for long
@@ -615,6 +648,10 @@ void sendConfig(Print &o) {
   o.print(net.hpPort);
   o.print(F(",\"org\":"));
   printJson(o, net.origin);
+  char name[CFG_STR];
+  deviceName(name);
+  o.print(F(",\"name\":"));
+  printJson(o, name);
 
   o.print(F(",\"ins\":["));
   for (int i = 0; i < iocount3; i++) {
@@ -694,7 +731,7 @@ void applyField(const char *k, const char *v) {
     long p = atol(v);
     if (p > 0 && p < 65536) net.hpPort = p;
   }
-  else if (!strcmp(k, "org")) strlcpy(net.origin, v, CFG_STR);
+  else if (!strcmp(k, "org")) setNameUser(v);
   else if (k[0] == 'i' && (k[1] == 'h' || k[1] == 'l')) {
     int n = atoi(k + 2);
     if (n < 0 || n >= iocount3) return;
@@ -803,6 +840,12 @@ void ethHandleClient(EthernetClient &c) {
   if (!post && (!strcmp(path, "/") || !strcmp(path, "/index.html"))) {
     httpHead(o, 200, F("text/html; charset=utf-8"));
     o.print((const __FlashStringHelper *)SETTINGS_PAGE);
+  }
+  else if (!strcmp(path, "/ctrlname")) { // any method
+    char name[CFG_STR];
+    deviceName(name);
+    httpHead(o, 200, F("text/plain; charset=utf-8"));
+    o.print(name);
   }
   else if (!post && !strcmp(path, "/help")) {
     httpHead(o, 200, F("text/html; charset=utf-8"));
