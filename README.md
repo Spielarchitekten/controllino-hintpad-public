@@ -51,10 +51,15 @@ On the MAXI and MEGA the sketch also runs over LAN, in parallel to USB serial. T
 2. Open the Serial Monitor (9600 baud) to see the IP (`ETH IP: …`), or send `<NETINFO>`.
 3. Open `http://<controllino-ip>/` in a browser to reach the settings page.
 
-**Plug and play:** nothing has to be configured. The Ethernet protocol uses the same texts as USB serial: `[A3,1]` for inputs, `<22,1>` or `[R0,1]` for outputs. The Controllino treats the device that sends it the first command (an HTTP POST) as the Hintpad and remembers it, even across restarts.
+**Plug and play:** nothing has to be configured. The Ethernet protocol uses the same texts as USB serial: `[A3,1]` for inputs, `<22,1>` or `[R0,1]` for outputs. The Controllino treats the device that sent it the last command (an HTTP POST) as the Hintpad and remembers it, even across restarts.
+
+### Setup in Hintpad
+In Hintpad, open **Advanced → Controllino**, choose MAXI or MEGA and switch on **Ethernet**. Enter the Controllino's IP address, or use **Search the network** to find it. Then, for each input/output, choose the Controllino it is on by its device name (e.g. `CTRL-MEGA-Lobby`) and restart Hintpad. Hintpad switches the outputs itself and sends `<RESET CONTROLLINO>` at startup and every game start, so the Controllino always knows where to report to. With more than one Controllino, give each its own device name.
+
+The sections below describe the protocol, for other systems or for setups without Hintpad's Controllino page.
 
 ### Controllino inputs → Hintpad
-Every input change is sent to Hintpad as a [room event](https://support.spielarchitekten.de/portal/de/kb/articles/feedback-von-r%C3%A4tseln-mit-hilfe-der-api-erhalten-und-verarbeiten):
+Every input change is sent to Hintpad in the format of a [room event](https://support.spielarchitekten.de/portal/de/kb/articles/feedback-von-r%C3%A4tseln-mit-hilfe-der-api-erhalten-und-verarbeiten):
 
 ```
 POST http://<hintpad-ip>:4010/api/external-logs
@@ -66,10 +71,10 @@ POST http://<hintpad-ip>:4010/api/external-logs
 - Hintpad IP: if the field is empty (the default), the Controllino uses the detected Hintpad. Enter an IP only to override it.
 - **Device name** is sent as `origin`. It always starts with `CTRL-` followed by the model, so Hintpad can identify all Controllino messages and their model. If the field is empty the name is `CTRL-MEGA` or `CTRL-MAXI`; entering `Lobby` gives `CTRL-MEGA-Lobby`. The part you enter can be up to 21 characters.
 - The collapsible **Debounce & short pulses** section of the settings page holds the per-input options below.
-- In Hintpad (Advanced → API), create a room event and use that text as its trigger.
+- Hintpad treats every message whose `origin` starts with `CTRL` as a Controllino input: `[A3,1]` from `CTRL-MEGA-Lobby` switches the input A3 of that Controllino (see [Setup in Hintpad](#setup-in-hintpad)). These messages do not appear in Hintpad's *Room Events* panel and cannot be used as room event triggers.
 - **Debounce ms** (per input, default 250, range 0–5000): how long an input must stay stable before a change is reported (via USB and LAN). Lower it for fast, clean signals; keep it higher for mechanical contacts that bounce. On the MINI, change `debounceDefault` in the sketch instead.
 - **Short pulses** (IN0/IN1 only, off by default): switches the input to hardware-interrupt reading. A change is reported immediately and even very short pulses are caught. The debounce time then works as a lockout after each change. When it's off, IN0/IN1 behave like every other input. Not available on the MINI.
-- Use **Send test event** to check the connection. It uses the saved settings.
+- Use **Send test event** to check the connection. It uses the saved settings, and the settings page shows whether Hintpad was reached. Hintpad only notes the event in its log (`node.log`); it does not appear in the *Room Events* panel.
 
 ### Hintpad outgoing room events → Controllino outputs
 Set the Hintpad outgoing room event to `POST http://<controllino-ip>/`. The body can be any text. The Controllino always understands these texts in it, with no setup needed:

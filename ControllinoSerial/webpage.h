@@ -103,7 +103,7 @@ table{border-collapse:collapse;width:100%;margin:6px 0}td,th{padding:4px 6px;tex
 <ul>
 <li>Connect the Controllino to the LAN. It gets its IP via DHCP (fallback: the static IP from the settings).</li>
 <li>Nothing has to be configured: the LAN protocol uses the same texts as the USB serial connection.</li>
-<li>The device that sends the first command to the Controllino is remembered as the Hintpad (also after a restart). From then on all input changes are sent there.</li>
+<li>The device that sent the last command to the Controllino is remembered as the Hintpad (also after a restart). All input changes are sent there.</li>
 <li>USB serial keeps working in parallel, unchanged.</li>
 </ul></section>
 
@@ -112,11 +112,11 @@ table{border-collapse:collapse;width:100%;margin:6px 0}td,th{padding:4px 6px;tex
 <pre>POST http://&lt;hintpad&gt;:4010/api/external-logs
 {"data":{"content":"[A3,1]","origin":"CTRL-MEGA-Lobby"}}</pre>
 <ul>
-<li><code>content</code> is the same text as on the serial port: <code>[A3,1]</code> = A3 is HIGH, <code>[A3,0]</code> = LOW. In Hintpad (Advanced &rarr; API) create a room event with this text as trigger.</li>
+<li><code>content</code> is the same text as on the serial port: <code>[A3,1]</code> = A3 is HIGH, <code>[A3,0]</code> = LOW. Hintpad treats every message from a <code>CTRL</code> origin as a Controllino input: in Hintpad (Advanced &rarr; Controllino) switch on Ethernet and assign the input to this Controllino by its device name. These messages do not appear in the Room Events panel.</li>
 <li><code>&lt;RESET CONTROLLINO&gt;</code> (via USB or LAN) and the startup report the state of every input.</li>
 <li><b>Hintpad IP</b>: empty = automatic (recommended). Enter an IP only to send to a fixed address. <b>Port</b> is 4010 by default.</li>
 <li><b>Device name</b> is sent as <code>origin</code>. It always starts with <code>CTRL-</code> and the model, so Hintpad can identify all Controllino messages: empty = <code>CTRL-MEGA</code> / <code>CTRL-MAXI</code>, <code>Lobby</code> = <code>CTRL-MEGA-Lobby</code>.</li>
-<li><b>Send test event</b> sends <code>Controllino test event</code> with the saved settings.</li>
+<li><b>Send test event</b> sends <code>Controllino test event</code> with the saved settings and shows whether Hintpad was reached. Hintpad only notes it in its log, not in the Room Events panel.</li>
 </ul>
 <h3>Debounce &amp; short pulses</h3>
 <ul>
