@@ -6,6 +6,7 @@
 
   -> Send serial data to the Controllino in order to switch pins/relays on and off
   -> Controllino reports HIGH and LOW reads from input pins to Hintpad via serial connection
+  -> MAXI/MEGA: the same works via Ethernet (Hintpad room events), see ethfunc.h
 
   Controllino PinOut sheets: https://controllino.biz/downloads/
 
@@ -37,9 +38,18 @@
             - code cleanup
   - v1.2.7: - added 'report input' function
   - v1.2.8: - fixed MINI A4-A5 startup pin report
+  - v1.3.0: - Ethernet support for MAXI/MEGA (see ethfunc.h):
+              inputs are sent to Hintpad as room events,
+              Hintpad outgoing room events switch outputs,
+              settings web page on http://<controllino-ip>/
+            - serial commands <NETINFO> and <NETRESET>
+            - debounce time adjustable per input
+            - optional short-pulse mode for IN0/IN1 (hardware interrupts)
+            - Ethernet plug and play: Hintpad auto-detected, default
+              messages [A0,1] / [R0,1] / <22,1> work without setup
 */
 
-String currentVersion = "1.2.8";
+String currentVersion = "1.3.0";
 
 #include <Controllino.h>
 
@@ -48,7 +58,7 @@ String currentVersion = "1.2.8";
 // 1 = MINI
 // 2 = MAXI
 // 3 = MEGA
-#define CMODL 1
+#define CMODL 3
 // ****************************** //
 
 #if CMODL == 1
@@ -121,9 +131,13 @@ int MEGA_PINS_24 = B00010000;    // DDRJ
 // button de-bounce
 int long debounceMS [iocount3]; // stores the current millis()-values for each input
 int doDebounce [iocount3]; // button input debounce flags
-const int debounceTime = 250; // in ms
+const unsigned int debounceDefault = 250; // in ms, MAXI/MEGA: adjustable per input on the settings page
+unsigned int debounceTime [iocount3]; // debounce time per input in ms
+bool irqMode [2] = {false, false};    // IN0/IN1 short-pulse (interrupt) mode, default: normal input
+                                      // MAXI/MEGA: switch on the settings page
 
 #include "swfunc.h"
+#include "ethfunc.h"
 #include "listenerfunc.h"
 
 void setup() {
@@ -145,7 +159,9 @@ void setup() {
 
   for (int i = 0; i < iocount3; i++) {
     pinMode (inputA[i], INPUT);
+    debounceTime[i] = debounceDefault;
   }
+  setupIrqInputs(); // IN0/IN1 via hardware interrupts, see listenerfunc.h
   for (int i = 0; i < iocount2; i++) {
     pinMode (outputR[i], OUTPUT);
   }
@@ -159,11 +175,17 @@ void setup() {
   DDRJ = DDRJ | MEGA_PINS_24;     // set up pin 67 (D23) on PORTJ
 #endif
 
+#ifdef ETH_ENABLED
+  // Ethernet (MAXI/MEGA only), logs the IP address; may wait a few seconds for DHCP
+  ethSetup();
+  Serial.println  ("----------------");
+#endif
+
   reportInputs(); // reporting input pin states on startup once
-  
 }
 
 void loop() {
   listenSerial();
   listenPins();
+  ethLoop();
 }
