@@ -94,7 +94,8 @@ The Controllino answers `{"ok":true,"matched":<number of executed commands>}`.
 ### Other endpoints
 | Route | Description |
 |-------|-------------|
-| `GET /` | settings page |
+| `GET /` | settings page (the **?** button opens the help page) |
+| `GET /help` | help page |
 | `GET /cfg` · `POST /cfg` | read/save configuration (JSON / form-urlencoded) |
 | `GET /state` | current input/output states as JSON |
 | `POST /test` | sends a test room event to Hintpad |

@@ -18,6 +18,7 @@
 
    HTTP routes:
      GET  /        settings page
+     GET  /help    help page
      GET  /cfg     configuration as JSON
      POST /cfg     save configuration (form-urlencoded)
      GET  /state   current input/output states as JSON
@@ -802,6 +803,10 @@ void ethHandleClient(EthernetClient &c) {
   if (!post && (!strcmp(path, "/") || !strcmp(path, "/index.html"))) {
     httpHead(o, 200, F("text/html; charset=utf-8"));
     o.print((const __FlashStringHelper *)SETTINGS_PAGE);
+  }
+  else if (!post && !strcmp(path, "/help")) {
+    httpHead(o, 200, F("text/html; charset=utf-8"));
+    o.print((const __FlashStringHelper *)HELP_PAGE);
   }
   else if (!strcmp(path, "/cfg")) {
     if (post) {
