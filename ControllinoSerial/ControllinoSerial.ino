@@ -166,9 +166,13 @@ void setup() {
   DDRJ = DDRJ | MEGA_PINS_24;     // set up pin 67 (D23) on PORTJ
 #endif
 
-  reportInputs(); // reporting input pin states on startup once
+#ifdef ETH_ENABLED
+  // Ethernet (MAXI/MEGA only), logs the IP address; may wait a few seconds for DHCP
+  ethSetup();
+  Serial.println  ("----------------");
+#endif
 
-  ethSetup(); // Ethernet (MAXI/MEGA only), may wait a few seconds for DHCP
+  reportInputs(); // reporting input pin states on startup once
 }
 
 void loop() {

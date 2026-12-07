@@ -236,7 +236,7 @@ void ethStart() {
     Ethernet.begin(net.mac, IPAddress(net.ip), IPAddress(net.dns), IPAddress(net.gw), IPAddress(net.mask));
   }
   if (Ethernet.hardwareStatus() == EthernetNoHardware) {
-    Serial.println(F("ETH: no Ethernet hardware found"));
+    Serial.println(F("ETH IP: none (no Ethernet hardware found)"));
     ethUp = false;
     return;
   }
@@ -244,6 +244,9 @@ void ethStart() {
   server.begin();
   ethUp = true;
   ethPrintInfo();
+  Serial.print(F("ETH settings: http://"));
+  Serial.print(Ethernet.localIP());
+  Serial.println('/');
 }
 
 void ethSetup() {
