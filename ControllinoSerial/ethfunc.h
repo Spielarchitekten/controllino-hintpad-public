@@ -1,12 +1,19 @@
 /*
    Ethernet functions for Controllino MAXI / MEGA (MINI has no Ethernet port)
 
-   - Inputs  -> Hintpad: every debounced input change is sent as a room event
+   - Inputs  -> Hintpad: every input change is sent as a room event
                 POST http://<hintpad>:4010/api/external-logs
                 {"data":{"content":"<text>","origin":"<name>"}}
-   - Hintpad -> Outputs: Hintpad "outgoing room events" (HTTP POST with JSON body)
-                to http://<controllino>/ are matched against configurable trigger
-                texts. Serial-style commands like <22,1> in the body work, too.
+                default text = serial text, e.g. [A3,1]; can be overridden per input.
+                <RESET CONTROLLINO> and startup send all input states.
+                Hintpad address: set on the settings page, or (plug and play)
+                the device that last sent a POST command to the Controllino.
+   - Hintpad -> Outputs: Hintpad "outgoing room events" (HTTP POST with any body)
+                to http://<controllino>/. Always understood, without any setup:
+                  [R0,1] / [D3,0]   switch output R0 on / D3 off
+                  <22,1>            serial protocol (Arduino pin numbers)
+                  <RESET CONTROLLINO>
+                Additional custom trigger texts (on/off/toggle/pulse) on the settings page.
    - Settings page on http://<controllino>/ (GET), stored in EEPROM
 
    HTTP routes:
@@ -23,6 +30,7 @@
 // implemented in listenerfunc.h
 void handleCommand(char* buf, bool fromSerial);
 void inputLabel(int i, char* out);
+void clearIrqLatch(int k);
 
 #if CMODL != 1
 #define ETH_ENABLED
@@ -69,12 +77,34 @@ struct Rule {    // incoming room event -> output action
 #define ADDR_IN   128
 #define ADDR_RULE (ADDR_IN + MAX_INPUTS * sizeof(InEvt))
 
+// debounce times have their own magic, so adding them kept existing settings
+#define DEB_MAGIC 0xDB01
+#define DEB_MAX   5000 // ms
+struct DebCfg {
+  uint16_t magic;
+  uint16_t ms[MAX_INPUTS];
+};
+#define ADDR_DEB (ADDR_RULE + MAX_RULES * sizeof(Rule))
+
+// settings added later, own magic so existing settings are kept
+#define EXT_MAGIC 0xE701
+struct ExtCfg {
+  uint16_t magic;
+  uint8_t  irq[2];    // short-pulse (interrupt) mode for IN0 / IN1
+  uint8_t  hpAuto[4]; // Hintpad IP detected from incoming commands
+};
+#define ADDR_EXT (ADDR_DEB + sizeof(DebCfg))
+
 static_assert(sizeof(NetCfg) <= ADDR_IN, "NetCfg too large");
-static_assert(ADDR_RULE + MAX_RULES * sizeof(Rule) <= 4096, "EEPROM config too large");
+static_assert(ADDR_EXT + sizeof(ExtCfg) <= 4096, "EEPROM config too large");
 static_assert(iocount3 <= MAX_INPUTS, "too many inputs");
 
 NetCfg net;
+ExtCfg ext;
 EthernetServer server(80);
+bool reportAllPending = false;  // send all input states (startup, <RESET CONTROLLINO>)
+unsigned long hpFailAt = 0;     // last failed connection to Hintpad
+bool hpFailed = false;
 bool ethUp = false;
 bool ethReinit = false;
 
@@ -103,8 +133,15 @@ class BufPrint : public Print {
     }
 };
 
-bool hpEnabled() {
-  return net.hp[0] | net.hp[1] | net.hp[2] | net.hp[3];
+bool ipSet(const uint8_t *a) {
+  return (a[0] | a[1] | a[2] | a[3]) && a[0] != 255;
+}
+
+// Hintpad address: manual setting first, otherwise the detected one (or NULL)
+const uint8_t *hpTarget() {
+  if (ipSet(net.hp)) return net.hp;
+  if (ipSet(ext.hpAuto)) return ext.hpAuto;
+  return NULL;
 }
 
 void printIP(Print &o, const uint8_t *a) {
@@ -199,6 +236,9 @@ void ethDefaults() {
   Rule r;
   memset(&r, 0, sizeof(r));
   for (int i = 0; i < MAX_RULES; i++) EEPROM.put(ADDR_RULE + i * sizeof(Rule), r);
+  EEPROM.put(ADDR_DEB, (uint16_t)0); // debounce times back to default
+  EEPROM.put(ADDR_EXT, (uint16_t)0); // short-pulse mode off, no detected Hintpad
+  for (int i = 0; i < iocount3; i++) debounceTime[i] = debounceDefault;
   net.magic = 0;
   EEPROM.put(ADDR_NET, net);
   net.magic = CFG_MAGIC;
@@ -214,6 +254,41 @@ void cleanStr(char *s) {
       return;
     }
   }
+}
+
+// overrides debounceTime[] with saved values (if any were saved yet)
+void loadDebounce() {
+  DebCfg d;
+  EEPROM.get(ADDR_DEB, d);
+  if (d.magic != DEB_MAGIC) return;
+  for (int i = 0; i < iocount3; i++) {
+    if (d.ms[i] <= DEB_MAX) debounceTime[i] = d.ms[i];
+  }
+}
+
+void saveDebounce() {
+  DebCfg d;
+  memset(&d, 0, sizeof(d));
+  d.magic = DEB_MAGIC;
+  for (int i = 0; i < iocount3; i++) d.ms[i] = debounceTime[i];
+  EEPROM.put(ADDR_DEB, d); // only changed bytes are written
+}
+
+void loadExt() {
+  EEPROM.get(ADDR_EXT, ext);
+  if (ext.magic != EXT_MAGIC) {
+    memset(&ext, 0, sizeof(ext));
+    ext.magic = EXT_MAGIC;
+  }
+  for (int k = 0; k < 2; k++) {
+    ext.irq[k] = (ext.irq[k] == 1);
+    irqMode[k] = ext.irq[k];
+  }
+}
+
+void saveExt() {
+  for (int k = 0; k < 2; k++) ext.irq[k] = irqMode[k] ? 1 : 0;
+  EEPROM.put(ADDR_EXT, ext); // only changed bytes are written
 }
 
 void loadIn(int i, InEvt &e) {
@@ -239,12 +314,14 @@ void ethPrintInfo() {
   Serial.print(Ethernet.localIP());
   Serial.print(net.dhcp ? F(" (DHCP)") : F(" (static)"));
   Serial.print(F(" - Hintpad: "));
-  if (hpEnabled()) {
-    printIP(Serial, net.hp);
+  const uint8_t *hp = hpTarget();
+  if (hp) {
+    printIP(Serial, hp);
     Serial.print(':');
-    Serial.println(net.hpPort);
+    Serial.print(net.hpPort);
+    Serial.println(hp == net.hp ? F(" (manual)") : F(" (detected)"));
   } else {
-    Serial.println(F("off"));
+    Serial.println(F("auto (waiting for first command)"));
   }
 }
 
@@ -289,6 +366,8 @@ void ethStart() {
 void ethSetup() {
   EEPROM.get(ADDR_NET, net);
   if (net.magic != CFG_MAGIC) ethDefaults();
+  loadDebounce();
+  loadExt();
   cleanStr(net.origin);
   if (net.dhcp > 1) net.dhcp = 1;
   for (int i = 0; i < iocount1 + iocount2; i++) pulseOn[i] = false;
@@ -298,18 +377,24 @@ void ethSetup() {
 // ---------- Controllino -> Hintpad ----------
 
 bool sendToHintpad(const char *content) {
-  if (!ethUp || !hpEnabled()) return false;
+  const uint8_t *hp = hpTarget();
+  if (!ethUp || !hp) return false;
+  // Hintpad offline: don't block the sketch with a connect timeout on every event
+  if (hpFailed && millis() - hpFailAt < 3000) return false;
   EthernetClient h;
   h.setConnectionTimeout(500);
-  if (!h.connect(IPAddress(net.hp), net.hpPort)) {
+  if (!h.connect(IPAddress(hp), net.hpPort)) {
     Serial.println(F("ETH: Hintpad not reachable"));
+    hpFailed = true;
+    hpFailAt = millis();
     return false;
   }
+  hpFailed = false;
   // {"data":{"content":"...","origin":"..."}}
   int len = 31 + jsonLen(content) + jsonLen(net.origin);
   BufPrint o(h);
   o.print(F("POST /api/external-logs HTTP/1.1\r\nHost: "));
-  printIP(o, net.hp);
+  printIP(o, hp);
   o.print(':');
   o.print(net.hpPort);
   o.print(F("\r\nContent-Type: application/json\r\nContent-Length: "));
@@ -327,14 +412,12 @@ bool sendToHintpad(const char *content) {
   return true;
 }
 
-// called from listenPins() on every debounced input change
+// called on every reported input change (same moment as the serial report)
 void ethReportInput(int i, int value) {
-  if (!ethUp || !hpEnabled()) return;
+  if (!ethUp || !hpTarget()) return;
   InEvt e;
   loadIn(i, e);
   char *s = value ? e.hi : e.lo;
-  s[CFG_STR - 1] = 0;
-  if (!strcmp(s, "-")) return; // disabled
   char def[12];
   if (!*s) { // default: same text as on the serial port, e.g. [A3,1]
     char lb[6];
@@ -343,6 +426,32 @@ void ethReportInput(int i, int value) {
     s = def;
   }
   sendToHintpad(s);
+}
+
+// called from reportInputs(); sent from ethLoop() once the current request is done
+void ethReportAll() {
+  reportAllPending = true;
+}
+
+void sendAllInputs() {
+  reportAllPending = false;
+  for (int i = 0; i < iocount3; i++) {
+    ethReportInput(i, inputVal[i] == HIGH ? 1 : 0);
+    if (hpFailed) break; // Hintpad offline, skip the rest
+  }
+}
+
+// remembers the sender of a command as Hintpad (plug and play)
+void learnHintpad(EthernetClient &c) {
+  IPAddress rip = c.remoteIP();
+  uint8_t a[4] = {rip[0], rip[1], rip[2], rip[3]};
+  if (!ipSet(a) || !memcmp(a, ext.hpAuto, 4)) return;
+  memcpy(ext.hpAuto, a, 4);
+  hpFailed = false;
+  saveExt();
+  Serial.print(F("ETH: Hintpad detected at "));
+  printIP(Serial, a);
+  Serial.println();
 }
 
 // ---------- Hintpad -> Controllino ----------
@@ -394,8 +503,26 @@ int runInlineCommands(const char *s) {
   return n;
 }
 
+// default output messages like [R0,1] or [D3,0] (same text the serial port reports)
+int runDefaultOutputMessages(const char *s) {
+  int n = 0;
+  while ((s = strchr(s, '['))) {
+    s++;
+    uint8_t type = (*s == 'D') ? 1 : (*s == 'R') ? 2 : 0;
+    if (!type || !isdigit(s[1])) continue;
+    char *e;
+    long idx = strtol(s + 1, &e, 10);
+    if (e[0] != ',' || (e[1] != '0' && e[1] != '1') || e[2] != ']') continue;
+    if (idx >= (type == 1 ? iocount1 : iocount2)) continue;
+    pulseOn[type == 1 ? idx : iocount1 + idx] = false;
+    setOut(type, idx, e[1] - '0');
+    n++;
+  }
+  return n;
+}
+
 int processRoomEvent(const char *path, const char *body) {
-  int n = runInlineCommands(body);
+  int n = runInlineCommands(body) + runDefaultOutputMessages(body);
   Rule r;
   for (int i = 0; i < MAX_RULES; i++) {
     loadRule(i, r);
@@ -480,7 +607,9 @@ void sendConfig(Print &o) {
   o.print(F(",\"cur\":\""));
   o.print(Ethernet.localIP());
   o.print(F("\",\"hp\":\""));
-  if (hpEnabled()) printIP(o, net.hp);
+  if (ipSet(net.hp)) printIP(o, net.hp);
+  o.print(F("\",\"hpa\":\""));
+  if (ipSet(ext.hpAuto)) printIP(o, ext.hpAuto);
   o.print(F("\",\"port\":"));
   o.print(net.hpPort);
   o.print(F(",\"org\":"));
@@ -499,6 +628,10 @@ void sendConfig(Print &o) {
     printJson(o, e.hi);
     o.print(',');
     printJson(o, e.lo);
+    o.print(',');
+    o.print(debounceTime[i]);
+    o.print(',');
+    o.print(i >= iocount3 - 2 ? (irqMode[i - (iocount3 - 2)] ? 1 : 0) : -1); // short-pulse mode, -1 = n/a
     o.print(']');
   }
 
@@ -569,6 +702,18 @@ void applyField(const char *k, const char *v) {
     loadIn(n, e);
     strlcpy(k[1] == 'h' ? e.hi : e.lo, v, CFG_STR);
     EEPROM.put(addr, e); // only changed bytes are written
+  }
+  else if (k[0] == 'i' && k[1] == 'd') {
+    int n = atoi(k + 2);
+    if (n < 0 || n >= iocount3 || !*v) return;
+    debounceTime[n] = constrain(atol(v), 0L, (long)DEB_MAX);
+  }
+  else if (k[0] == 'i' && k[1] == 'q') { // short-pulse mode IN0 / IN1
+    int q = atoi(k + 2) - (iocount3 - 2);
+    if (q < 0 || q > 1) return;
+    bool on = atoi(v) != 0;
+    if (on && !irqMode[q]) clearIrqLatch(q);
+    irqMode[q] = on;
   }
   else if (k[0] == 'e') {
     int n = atoi(k + 2);
@@ -663,6 +808,8 @@ void ethHandleClient(EthernetClient &c) {
       NetCfg old = net;
       parseConfigForm(c, len);
       EEPROM.put(ADDR_NET, net);
+      saveDebounce();
+      saveExt();
       ethReinit = old.dhcp != net.dhcp || memcmp(old.ip, net.ip, 16);
       httpHead(o, 200, F("application/json"));
       o.print(ethReinit ? F("{\"ok\":true,\"reinit\":true}") : F("{\"ok\":true,\"reinit\":false}"));
@@ -687,6 +834,7 @@ void ethHandleClient(EthernetClient &c) {
   else { // incoming room event from Hintpad
     static char body[200];
     readBody(c, len, body, sizeof(body));
+    if (post) learnHintpad(c);
     int n = processRoomEvent(path, body);
     httpHead(o, 200, F("application/json"));
     o.print(F("{\"ok\":true,\"matched\":"));
@@ -708,6 +856,7 @@ void ethLoop() {
   if (net.dhcp) Ethernet.maintain();
   EthernetClient c = server.available();
   if (c) ethHandleClient(c);
+  if (reportAllPending) sendAllInputs();
 }
 
 #else
@@ -715,4 +864,5 @@ void ethLoop() {
 inline void ethSetup() {}
 inline void ethLoop() {}
 inline void ethReportInput(int, int) {}
+inline void ethReportAll() {}
 #endif

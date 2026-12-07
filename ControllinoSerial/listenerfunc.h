@@ -83,6 +83,7 @@ void reportInputs() {
 
     Serial.println(serString);
   }
+  ethReportAll(); // same states via Ethernet (see ethfunc.h)
 }
 
 void showParsedData() {
@@ -210,9 +211,82 @@ void listenSerial() {
   }
 }
 
+// ---------- interrupt inputs IN0 / IN1 ----------
+// IN0/IN1 are the last two entries of inputA[] on every model and sit on
+// hardware interrupt pins. In short-pulse mode (irqMode[k], off by default)
+// their ISRs latch every edge, so a pulse shorter than one loop() pass
+// (e.g. while an Ethernet request is being sent) is not lost. Debounce works
+// as a lockout then: a change is reported right away, further changes
+// within debounceTime[i] are treated as bounce.
+// With irqMode off they behave exactly like all other inputs.
+
+const int irqFirst = iocount3 - 2; // index of IN0 in inputA[]
+volatile bool irqSawHigh[2];       // set by the ISR on every edge to HIGH
+volatile bool irqSawLow[2];        // set by the ISR on every edge to LOW
+
+void isrIn(int k) {
+  if (digitalRead(inputA[irqFirst + k]) == HIGH) irqSawHigh[k] = true;
+  else irqSawLow[k] = true;
+}
+void clearIrqLatch(int k) {
+  noInterrupts();
+  irqSawHigh[k] = irqSawLow[k] = false;
+  interrupts();
+}
+void isrIn0() { isrIn(0); }
+void isrIn1() { isrIn(1); }
+
+void setupIrqInputs() {
+  attachInterrupt(digitalPinToInterrupt(CONTROLLINO_IN0), isrIn0, CHANGE);
+  attachInterrupt(digitalPinToInterrupt(CONTROLLINO_IN1), isrIn1, CHANGE);
+}
+
+// sends "[label,value]" via serial and Ethernet
+void reportInput(int i, int value) {
+  char label[6];
+  inputLabel(i, label);
+  String serString = "[";
+  serString += label;
+  serString += value ? ",1]" : ",0]";
+  Serial.println(serString); // REPORT via serial
+  ethReportInput(i, value);  // REPORT via Ethernet (see ethfunc.h)
+  if (value) btnCounter += 1;
+}
+
+void listenIrqInput(int i) {
+  int k = i - irqFirst;
+  inputVal[i] = readInput(i);
+
+  noInterrupts();
+  bool sawHigh = irqSawHigh[k];
+  bool sawLow  = irqSawLow[k];
+  irqSawHigh[k] = irqSawLow[k] = false;
+  interrupts();
+
+  // lockout after the last report: edges in this time are bounce
+  if (millis() - debounceMS[i] < debounceTime[i]) return;
+
+  // a latched edge counts even if the pulse is already over;
+  // the end of the pulse is then reported on one of the next passes
+  if (isSent[i] == false && (sawHigh || inputVal[i] == HIGH)) {
+    isSent[i] = true;
+    debounceMS[i] = millis();
+    reportInput(i, 1);
+  } else if (isSent[i] == true && (sawLow || inputVal[i] == LOW)) {
+    isSent[i] = false;
+    debounceMS[i] = millis();
+    reportInput(i, 0);
+  }
+}
+
 void listenPins () {
   // listen for inputs on A0 - AX and send event string via serial (and Ethernet)
   for (int i = 0; i < iocount3; i++) {
+    if (i >= irqFirst && irqMode[i - irqFirst]) { // IN0 / IN1 in short-pulse mode
+      listenIrqInput(i);
+      continue;
+    }
+
     char label[6];
     inputLabel(i, label);
     String serString = "[";
@@ -226,7 +300,7 @@ void listenPins () {
         doDebounce[i] = true;
         debounceMS[i] = millis();
       }
-      if ( isSent[i] == false &&  millis() - debounceMS[i] >= debounceTime && doDebounce[i] == true) {
+      if ( isSent[i] == false &&  millis() - debounceMS[i] >= debounceTime[i] && doDebounce[i] == true) {
         debounceMS[i] = millis();
         doDebounce[i] = false;
         isSent[i] = true;
@@ -240,7 +314,7 @@ void listenPins () {
         debounceMS[i] = millis();
         doDebounce[i] = true;
       }
-      if (millis() - debounceMS[i] >= debounceTime) {
+      if (millis() - debounceMS[i] >= debounceTime[i]) {
         isSent[i] = false;
         debounceMS[i] = millis();
         doDebounce[i] = false;
