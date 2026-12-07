@@ -6,7 +6,7 @@
                 {"data":{"content":"<text>","origin":"<name>"}}
                 <name> is always "CTRL-<MODEL>" or "CTRL-<MODEL>-<user part>",
                 e.g. "CTRL-MEGA" or "CTRL-MEGA-Lobby"
-                default text = serial text, e.g. [A3,1]; can be overridden per input.
+                <text> = same text as on the serial port, e.g. [A3,1].
                 <RESET CONTROLLINO> and startup send all input states.
                 Hintpad address: set on the settings page, or (plug and play)
                 the device that last sent a POST command to the Controllino.
@@ -73,11 +73,6 @@ struct NetCfg {
   char     origin[CFG_STR]; // user part of the device name, without "CTRL-<MODEL>-"
 };
 
-struct InEvt {   // room event texts per input
-  char hi[CFG_STR];
-  char lo[CFG_STR];
-};
-
 struct Rule {    // incoming room event -> output action
   char     trig[CFG_STR];
   uint8_t  type;   // 0 = none, 1 = digital, 2 = relay
@@ -87,8 +82,9 @@ struct Rule {    // incoming room event -> output action
 };
 
 #define ADDR_NET  0
-#define ADDR_IN   128
-#define ADDR_RULE (ADDR_IN + MAX_INPUTS * sizeof(InEvt))
+#define ADDR_IN   128  // unused: held custom input texts in earlier versions;
+                       // kept reserved so all later settings stay at their address
+#define ADDR_RULE (ADDR_IN + MAX_INPUTS * 2 * CFG_STR)
 
 // debounce times have their own magic, so adding them kept existing settings
 #define DEB_MAGIC 0xDB01
@@ -243,9 +239,6 @@ void ethDefaults() {
   // Serial Monitor right after upload) simply restarts the initialisation.
   Serial.println(F("ETH: initialising settings in EEPROM..."));
   EEPROM.put(ADDR_NET, (uint16_t)0);
-  InEvt e;
-  memset(&e, 0, sizeof(e));
-  for (int i = 0; i < MAX_INPUTS; i++) EEPROM.put(ADDR_IN + i * sizeof(InEvt), e);
   Rule r;
   memset(&r, 0, sizeof(r));
   for (int i = 0; i < MAX_RULES; i++) EEPROM.put(ADDR_RULE + i * sizeof(Rule), r);
@@ -331,12 +324,6 @@ void deviceName(char *out) { // out: CFG_STR bytes
     strcat(out, "-");
     strlcat(out, net.origin, CFG_STR);
   }
-}
-
-void loadIn(int i, InEvt &e) {
-  EEPROM.get(ADDR_IN + i * sizeof(InEvt), e);
-  cleanStr(e.hi);
-  cleanStr(e.lo);
 }
 
 // invalid rules are disabled, so garbage can never address a non-existing output
@@ -462,19 +449,13 @@ bool sendToHintpad(const char *content) {
   return true;
 }
 
-// called on every reported input change (same moment as the serial report)
+// called on every reported input change (same moment as the serial report);
+// sends the same text as the serial port, e.g. [A3,1]
 void ethReportInput(int i, int value) {
   if (!ethUp || !hpTarget()) return;
-  InEvt e;
-  loadIn(i, e);
-  char *s = value ? e.hi : e.lo;
-  char def[12];
-  if (!*s) { // default: same text as on the serial port, e.g. [A3,1]
-    char lb[6];
-    inputLabel(i, lb);
-    snprintf(def, sizeof(def), "[%s,%d]", lb, value ? 1 : 0);
-    s = def;
-  }
+  char lb[6], s[12];
+  inputLabel(i, lb);
+  snprintf(s, sizeof(s), "[%s,%d]", lb, value ? 1 : 0);
   sendToHintpad(s);
 }
 
@@ -670,18 +651,12 @@ void sendConfig(Print &o) {
   printJson(o, name);
 
   o.print(F(",\"ins\":["));
-  for (int i = 0; i < iocount3; i++) {
-    InEvt e;
-    loadIn(i, e);
+  for (int i = 0; i < iocount3; i++) { // [label, debounce ms, short-pulse mode]
     char lb[6];
     inputLabel(i, lb);
     if (i) o.print(',');
     o.print('[');
     printJson(o, lb);
-    o.print(',');
-    printJson(o, e.hi);
-    o.print(',');
-    printJson(o, e.lo);
     o.print(',');
     o.print(debounceTime[i]);
     o.print(',');
@@ -748,15 +723,6 @@ void applyField(const char *k, const char *v) {
     if (p > 0 && p < 65536) net.hpPort = p;
   }
   else if (!strcmp(k, "org")) setNameUser(v);
-  else if (k[0] == 'i' && (k[1] == 'h' || k[1] == 'l')) {
-    int n = atoi(k + 2);
-    if (n < 0 || n >= iocount3) return;
-    InEvt e;
-    int addr = ADDR_IN + n * sizeof(InEvt);
-    loadIn(n, e);
-    strlcpy(k[1] == 'h' ? e.hi : e.lo, v, CFG_STR);
-    EEPROM.put(addr, e); // only changed bytes are written
-  }
   else if (k[0] == 'i' && k[1] == 'd') {
     int n = atoi(k + 2);
     if (n < 0 || n >= iocount3 || !*v) return;

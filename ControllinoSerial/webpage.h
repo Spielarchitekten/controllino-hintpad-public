@@ -26,13 +26,15 @@ label{display:block;font-size:12px;color:#666;margin-bottom:2px}
 .io span{display:inline-block;min-width:36px;margin:2px;padding:2px 5px;border-radius:4px;font-size:12px;text-align:center}
 .gi{background:#eef4ff;border-color:#0969da!important}.gi b{color:#0550ae}.gi span{background:#d6e4fb}.gi .on{background:#0969da;color:#fff}
 .go{background:#fff6e5;border-color:#d4a72c!important}.go b{color:#7d4e00}.go span{background:#f5e3bd}.go .on{background:#e5830e;color:#fff}
-.n{width:96px}
-.pf{display:flex}.pf span{padding:5px 6px;background:#eef0f3;border:1px solid #ccc;border-right:0;border-radius:4px 0 0 4px;color:#555;font-weight:600}.pf input{border-radius:0 4px 4px 0;min-width:0}
+.dg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.di{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;background:#f6f8fa;border-radius:4px;padding:4px 8px;font-size:12px;color:#555}
+.di b{width:30px;color:#1f2328}.di.w{grid-column:span 2}.di .q{margin-left:auto}.di input[type=number]{width:64px;padding:3px 5px}
+.pf{display:flex}.pf span{white-space:nowrap;padding:5px 6px;background:#eef0f3;border:1px solid #ccc;border-right:0;border-radius:4px 0 0 4px;color:#555;font-weight:600}.pf input{border-radius:0 4px 4px 0;min-width:0}
 button{padding:6px 12px;font:inherit;cursor:pointer;border:1px solid #bbb;border-radius:4px;background:#fff}
 .p{background:#0969da;color:#fff;border-color:#0969da}
 .bar{position:sticky;bottom:0;background:#f3f4f6;padding:10px 0}
 p{color:#666;font-size:12px}
-input[type=checkbox]{width:auto;vertical-align:middle}.q{white-space:nowrap;font-size:12px;color:#444}
+input[type=checkbox]{width:auto;vertical-align:middle;margin:0 3px 0 0}.q{display:inline-flex;align-items:center;white-space:nowrap;font-size:12px;color:#444;margin:0}
 summary{cursor:pointer;font-weight:600;padding:4px 0}details[open] summary{margin-bottom:6px}
 </style></head><body><main>
 <header><h1>Controllino &#8644; Hintpad</h1><a class=h href="/help" title="Help">?</a></header>
@@ -46,8 +48,7 @@ summary{cursor:pointer;font-weight:600;padding:4px 0}details[open] summary{margi
 <div><label>Hintpad IP (empty = automatic)</label><input id=hp></div><div><label>Port</label><input id=port></div>
 <div><label>Device name</label><div class=pf><span id=pre>CTRL</span><input id=org maxlength=21 placeholder="e.g. Lobby" oninput=nm()></div></div></div>
 <p id=hpi></p>
-<details><summary>Custom texts, debounce, short pulses</summary>
-<table id=ins><tr><th>Input<th>Text on HIGH<th>Text on LOW<th class=n>Debounce ms</table></details></section>
+<details><summary>Debounce &amp; short pulses</summary><div id=ins class=dg></div></details></section>
 <section><h2>Hintpad &rarr; Outputs</h2>
 <p>Commands to <b>POST http://<span id=me></span>/</b></p>
 <h3>Custom rules</h3>
@@ -67,10 +68,10 @@ function msg(t){$('msg').textContent=t}
 function nm(){$('pre').textContent='CTRL-'+['','MINI','MAXI','MEGA'][C.model]+($('org').value.trim()?'-':'')}
 async function load(){C=await(await fetch('/cfg')).json();F.forEach(k=>$(k).value=C[k]);nm();
 $('me').textContent=C.cur;$('hpi').textContent='Hintpad: '+(C.hp?C.hp+' (manual)':C.hpa?C.hpa+' (detected)':'not detected yet');$('ni').textContent=`${C.name} · Current IP ${C.cur} · MAC ${C.mac} · Model ${['','MINI','MAXI','MEGA'][C.model]} · v${C.ver}`;
-C.ins.forEach(i=>{$('ins').insertRow().innerHTML=`<td>${i[0]}<td>${I(i[1],'['+i[0]+',1]')}<td>${I(i[2],'['+i[0]+',0]')}<td><input type=number min=0 max=5000 value=${i[3]}>${i[4]<0?'':`<label class=q><input type=checkbox${i[4]?' checked':''}> short pulses</label>`}`});
+$('ins').innerHTML=C.ins.map(i=>`<div class="di${i[2]<0?'':' w'}"><b>${i[0]}</b><input type=number min=0 max=5000 value=${i[1]} title="Debounce ms">ms${i[2]<0?'':`<label class=q><input type=checkbox${i[2]?' checked':''}> short pulses</label>`}</div>`).join('');
 C.ev.forEach(row);if(!C.ev.length)row();st()}
 async function save(){let p=new URLSearchParams();F.forEach(k=>p.append(k,$(k).value.trim()));
-[...$('ins').rows].slice(1).forEach((r,i)=>{let v=r.querySelectorAll('input');p.append('ih'+i,v[0].value);p.append('il'+i,v[1].value);p.append('id'+i,v[2].value);if(v[3])p.append('iq'+i,v[3].checked?1:0)});
+[...$('ins').children].forEach((r,i)=>{let v=r.querySelectorAll('input');p.append('id'+i,v[0].value);if(v[1])p.append('iq'+i,v[1].checked?1:0)});
 let rs=[...$('ev').rows].slice(1).filter(r=>r.querySelector('input').value);
 for(let i=0;i<N;i++){let f=rs[i]?rs[i].querySelectorAll('input,select'):0;
 p.append('et'+i,f?f[0].value:'');p.append('eo'+i,f?f[1].value:'');p.append('ea'+i,f?f[2].value:0);p.append('em'+i,f?f[3].value:0)}
@@ -117,9 +118,8 @@ table{border-collapse:collapse;width:100%;margin:6px 0}td,th{padding:4px 6px;tex
 <li><b>Device name</b> is sent as <code>origin</code>. It always starts with <code>CTRL-</code> and the model, so Hintpad can identify all Controllino messages: empty = <code>CTRL-MEGA</code> / <code>CTRL-MAXI</code>, <code>Lobby</code> = <code>CTRL-MEGA-Lobby</code>.</li>
 <li><b>Send test event</b> sends <code>Controllino test event</code> with the saved settings.</li>
 </ul>
-<h3>Custom texts, debounce, short pulses</h3>
+<h3>Debounce &amp; short pulses</h3>
 <ul>
-<li><b>Text on HIGH / LOW</b>: replaces the default text of an input. Empty = default (shown in grey).</li>
 <li><b>Debounce ms</b> (default 250, 0&ndash;5000): how long an input must stay stable before a change is reported (USB and LAN). Lower it for fast, clean signals; keep it higher for mechanical contacts that bounce.</li>
 <li><b>Short pulses</b> (IN0/IN1 only, off by default): the input is read via hardware interrupt. A change is reported immediately and even very short pulses are caught; the debounce time is then a lockout after each change. Off = same behaviour as all other inputs.</li>
 </ul></section>

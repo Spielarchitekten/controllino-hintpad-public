@@ -61,11 +61,11 @@ POST http://<hintpad-ip>:4010/api/external-logs
 {"data":{"content":"<text>","origin":"CTRL-MEGA-Lobby"}}
 ```
 
-- By default `<text>` is the same as on the serial port, for example `[A3,1]`. Input events are always sent.
+- `<text>` is always the same as on the serial port, for example `[A3,1]`. Input events are always sent.
 - `<RESET CONTROLLINO>`, from either serial or LAN, and the startup also send the state of every input, just like over USB.
 - Hintpad IP: if the field is empty (the default), the Controllino uses the detected Hintpad. Enter an IP only to override it.
 - **Device name** is sent as `origin`. It always starts with `CTRL-` followed by the model, so Hintpad can identify all Controllino messages and their model. If the field is empty the name is `CTRL-MEGA` or `CTRL-MAXI`; entering `Lobby` gives `CTRL-MEGA-Lobby`. The part you enter can be up to 21 characters.
-- In the collapsible **Inputs** section of the settings page you can replace the text for HIGH and LOW per input. An empty field means the default text.
+- The collapsible **Debounce & short pulses** section of the settings page holds the per-input options below.
 - In Hintpad (Advanced → API), create a room event and use that text as its trigger.
 - **Debounce ms** (per input, default 250, range 0–5000): how long an input must stay stable before a change is reported (via USB and LAN). Lower it for fast, clean signals; keep it higher for mechanical contacts that bounce. On the MINI, change `debounceDefault` in the sketch instead.
 - **Short pulses** (IN0/IN1 only, off by default): switches the input to hardware-interrupt reading. A change is reported immediately and even very short pulses are caught. The debounce time then works as a lockout after each change. When it's off, IN0/IN1 behave like every other input. Not available on the MINI.
