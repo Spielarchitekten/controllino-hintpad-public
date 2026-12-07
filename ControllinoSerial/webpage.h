@@ -44,7 +44,7 @@ summary{cursor:pointer;font-weight:600;padding:4px 0}details[open] summary{margi
 <p id=ni></p></section>
 <section><h2>Inputs &rarr; Hintpad</h2><div class=g>
 <div><label>Hintpad IP (empty = automatic)</label><input id=hp></div><div><label>Port</label><input id=port></div>
-<div><label>Device name</label><div class=pf><span id=pre>CTRL</span><input id=org maxlength=26 placeholder="e.g. Lobby" oninput=nm()></div></div></div>
+<div><label>Device name</label><div class=pf><span id=pre>CTRL</span><input id=org maxlength=21 placeholder="e.g. Lobby" oninput=nm()></div></div></div>
 <p id=hpi></p>
 <details><summary>Custom texts, debounce, short pulses</summary>
 <table id=ins><tr><th>Input<th>Text on HIGH<th>Text on LOW<th class=n>Debounce ms</table></details></section>
@@ -64,7 +64,7 @@ r.innerHTML=`<td>${I(e[0])}<td><select><option value="">&ndash;</option>${C.outs
 `<td><input type=number min=0 max=60000 value=${e[3]}><td><button onclick="this.closest('tr').remove()">&times;</button>`}
 function add(){if($('ev').rows.length<=N)row();else msg('Max. '+N+' rules')}
 function msg(t){$('msg').textContent=t}
-function nm(){$('pre').textContent=$('org').value.trim()?'CTRL-':'CTRL'}
+function nm(){$('pre').textContent='CTRL-'+['','MINI','MAXI','MEGA'][C.model]+($('org').value.trim()?'-':'')}
 async function load(){C=await(await fetch('/cfg')).json();F.forEach(k=>$(k).value=C[k]);nm();
 $('me').textContent=C.cur;$('hpi').textContent='Hintpad: '+(C.hp?C.hp+' (manual)':C.hpa?C.hpa+' (detected)':'not detected yet');$('ni').textContent=`${C.name} · Current IP ${C.cur} · MAC ${C.mac} · Model ${['','MINI','MAXI','MEGA'][C.model]} · v${C.ver}`;
 C.ins.forEach(i=>{$('ins').insertRow().innerHTML=`<td>${i[0]}<td>${I(i[1],'['+i[0]+',1]')}<td>${I(i[2],'['+i[0]+',0]')}<td><input type=number min=0 max=5000 value=${i[3]}>${i[4]<0?'':`<label class=q><input type=checkbox${i[4]?' checked':''}> short pulses</label>`}`});
@@ -109,12 +109,12 @@ table{border-collapse:collapse;width:100%;margin:6px 0}td,th{padding:4px 6px;tex
 <section><h2>Inputs &rarr; Hintpad</h2>
 <p>Every input change is sent to Hintpad as a room event:</p>
 <pre>POST http://&lt;hintpad&gt;:4010/api/external-logs
-{"data":{"content":"[A3,1]","origin":"CTRL-Lobby"}}</pre>
+{"data":{"content":"[A3,1]","origin":"CTRL-MEGA-Lobby"}}</pre>
 <ul>
 <li><code>content</code> is the same text as on the serial port: <code>[A3,1]</code> = A3 is HIGH, <code>[A3,0]</code> = LOW. In Hintpad (Advanced &rarr; API) create a room event with this text as trigger.</li>
 <li><code>&lt;RESET CONTROLLINO&gt;</code> (via USB or LAN) and the startup report the state of every input.</li>
 <li><b>Hintpad IP</b>: empty = automatic (recommended). Enter an IP only to send to a fixed address. <b>Port</b> is 4010 by default.</li>
-<li><b>Device name</b> is sent as <code>origin</code>. It always starts with <code>CTRL</code> so Hintpad can identify all Controllino messages: empty = <code>CTRL</code>, <code>Lobby</code> = <code>CTRL-Lobby</code>.</li>
+<li><b>Device name</b> is sent as <code>origin</code>. It always starts with <code>CTRL-</code> and the model, so Hintpad can identify all Controllino messages: empty = <code>CTRL-MEGA</code> / <code>CTRL-MAXI</code>, <code>Lobby</code> = <code>CTRL-MEGA-Lobby</code>.</li>
 <li><b>Send test event</b> sends <code>Controllino test event</code> with the saved settings.</li>
 </ul>
 <h3>Custom texts, debounce, short pulses</h3>
@@ -153,7 +153,7 @@ table{border-collapse:collapse;width:100%;margin:6px 0}td,th{padding:4px 6px;tex
 <table><tr><th>Route<th>Description</tr>
 <tr><td><code>GET /</code><td>settings page</tr>
 <tr><td><code>GET /help</code><td>this page</tr>
-<tr><td><code>/ctrlname</code><td>the device name as plain text, e.g. <code>CTRL-Lobby</code> (GET or POST)</tr>
+<tr><td><code>/ctrlname</code><td>the device name as plain text, e.g. <code>CTRL-MEGA-Lobby</code> (GET or POST)</tr>
 <tr><td><code>GET /cfg</code> &middot; <code>POST /cfg</code><td>read (JSON) / save (form-urlencoded) the configuration</tr>
 <tr><td><code>GET /state</code><td>input/output states as JSON</tr>
 <tr><td><code>POST /test</code><td>send a test room event to Hintpad</tr>

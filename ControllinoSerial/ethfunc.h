@@ -4,7 +4,8 @@
    - Inputs  -> Hintpad: every input change is sent as a room event
                 POST http://<hintpad>:4010/api/external-logs
                 {"data":{"content":"<text>","origin":"<name>"}}
-                <name> is always "CTRL" or "CTRL-<user part>", e.g. "CTRL-Lobby"
+                <name> is always "CTRL-<MODEL>" or "CTRL-<MODEL>-<user part>",
+                e.g. "CTRL-MEGA" or "CTRL-MEGA-Lobby"
                 default text = serial text, e.g. [A3,1]; can be overridden per input.
                 <RESET CONTROLLINO> and startup send all input states.
                 Hintpad address: set on the settings page, or (plug and play)
@@ -20,7 +21,7 @@
    HTTP routes:
      GET  /        settings page
      GET  /help    help page
-     *    /ctrlname  device name as plain text, e.g. CTRL-Lobby
+     *    /ctrlname  device name as plain text, e.g. CTRL-MEGA-Lobby
      GET  /cfg     configuration as JSON
      POST /cfg     save configuration (form-urlencoded)
      GET  /state   current input/output states as JSON
@@ -52,8 +53,15 @@ void clearIrqLatch(int k);
 #define MAX_INPUTS   21
 #define MAX_RULES    24
 #define HTTP_TIMEOUT 1500    // ms
-#define NAME_PREFIX  "CTRL"  // every device name starts with this
-#define NAME_USER_MAX 26     // max. length of the user part ("CTRL-" + 26 = 31)
+// every device name starts with "CTRL-<MODEL>"
+#if CMODL == 3
+#define NAME_PREFIX  "CTRL-MEGA"
+#elif CMODL == 2
+#define NAME_PREFIX  "CTRL-MAXI"
+#else
+#define NAME_PREFIX  "CTRL-MINI"
+#endif
+#define NAME_USER_MAX 21     // max. length of the user part ("CTRL-MEGA-" + 21 = 31)
 
 struct NetCfg {
   uint16_t magic;
@@ -62,7 +70,7 @@ struct NetCfg {
   uint8_t  ip[4], mask[4], gw[4], dns[4]; // keep these 4 together (compared with memcmp)
   uint8_t  hp[4];                         // Hintpad IP, 0.0.0.0 = reporting off
   uint16_t hpPort;
-  char     origin[CFG_STR]; // user part of the device name, without "CTRL-"
+  char     origin[CFG_STR]; // user part of the device name, without "CTRL-<MODEL>-"
 };
 
 struct InEvt {   // room event texts per input
@@ -228,7 +236,7 @@ void ethDefaults() {
   memcpy(net.gw, gw, 4);
   memcpy(net.dns, gw, 4);
   net.hpPort = 4010;
-  net.origin[0] = 0; // device name "CTRL"
+  net.origin[0] = 0; // device name "CTRL-<MODEL>"
 
   // Clearing the tables takes several seconds (EEPROM writes are slow).
   // The magic number is written LAST, so a reset in between (e.g. opening the
@@ -296,19 +304,27 @@ void saveExt() {
   EEPROM.put(ADDR_EXT, ext); // only changed bytes are written
 }
 
-// stores the user part of the device name; a typed "CTRL-" prefix is removed
+const char *skipSep(const char *v) {
+  while (*v == '-' || *v == ' ' || *v == '_') v++;
+  return v;
+}
+
+// stores the user part of the device name;
+// a typed prefix like "CTRL-", "CTRL-MEGA-" or "CTRL-MAXI-" is removed
 void setNameUser(const char *v) {
   while (*v == ' ') v++;
-  if (!strncasecmp(v, NAME_PREFIX, strlen(NAME_PREFIX))) {
-    v += strlen(NAME_PREFIX);
-    while (*v == '-' || *v == ' ' || *v == '_') v++;
+  if (!strncasecmp(v, "CTRL", 4)) {
+    v = skipSep(v + 4);
+    if (!strncasecmp(v, "MEGA", 4) || !strncasecmp(v, "MAXI", 4) || !strncasecmp(v, "MINI", 4)) {
+      v = skipSep(v + 4);
+    }
   }
   strlcpy(net.origin, v, NAME_USER_MAX + 1);
   int n = strlen(net.origin);
   while (n && net.origin[n - 1] == ' ') net.origin[--n] = 0;
 }
 
-// full device name: "CTRL" or "CTRL-<user part>"
+// full device name: "CTRL-<MODEL>" or "CTRL-<MODEL>-<user part>"
 void deviceName(char *out) { // out: CFG_STR bytes
   strcpy(out, NAME_PREFIX);
   if (net.origin[0]) {
@@ -399,7 +415,7 @@ void ethSetup() {
   loadDebounce();
   loadExt();
   cleanStr(net.origin);
-  if (!strcmp(net.origin, "Controllino")) net.origin[0] = 0; // old default -> "CTRL"
+  if (!strcmp(net.origin, "Controllino")) net.origin[0] = 0; // old default -> "CTRL-<MODEL>"
   setNameUser(net.origin); // normalise names saved by older versions
   if (net.dhcp > 1) net.dhcp = 1;
   for (int i = 0; i < iocount1 + iocount2; i++) pulseOn[i] = false;
