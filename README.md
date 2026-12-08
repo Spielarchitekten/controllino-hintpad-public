@@ -2,6 +2,26 @@
 
 Arduino sketch for Controllino MINI/MAXI/MEGA boards that enables Hintpad-I/O communication via USB serial port and, on MAXI/MEGA, via Ethernet (see [Ethernet](#ethernet-maxi--mega)).
 
+## Contents
+- [Quick Start](#quick-start)
+  - [1. Development Environment Setup](#1-development-environment-setup)
+  - [2. Install Controllino Library](#2-install-controllino-library)
+  - [3. Hardware Setup](#3-hardware-setup)
+  - [4. Configure and Upload](#4-configure-and-upload)
+- [USB Serial Protocol](#usb-serial-protocol)
+- [Ethernet (MAXI / MEGA)](#ethernet-maxi--mega)
+  - [Setup](#setup)
+  - [Setup in Hintpad](#setup-in-hintpad)
+  - [Controllino inputs → Hintpad](#controllino-inputs--hintpad)
+  - [Debounce and short pulses](#debounce-and-short-pulses)
+  - [Hintpad outgoing room events → Controllino outputs](#hintpad-outgoing-room-events--controllino-outputs)
+  - [Other endpoints](#other-endpoints)
+  - [Serial commands](#serial-commands)
+  - [Security and settings storage](#security-and-settings-storage)
+- [Hardware Configuration](#hardware-configuration)
+  - [Input Pin Usage](#input-pin-usage)
+  - [Logic Voltage Levels](#logic-voltage-levels)
+
 ## Quick Start
 
 ### 1. Development Environment Setup
@@ -35,12 +55,25 @@ Follow the [official installation guide](https://github.com/CONTROLLINO-PLC/CONT
 
 ### 4. Configure and Upload
 1. Download or clone this repository
-2. Open the `controllino-serial` sketch
+2. Open the `ControllinoSerial` sketch (`ControllinoSerial/ControllinoSerial.ino`)
 3. Set your Controllino model in the sketch:
    ```cpp
    #define CMODL 2  // 1=MINI, 2=MAXI, 3=MEGA
    ```
 4. Compile and upload to your board
+
+## USB Serial Protocol
+
+The Controllino talks to Hintpad over the USB serial port at 9600 baud.
+
+| Direction | Text | Meaning |
+|-----------|------|---------|
+| Hintpad → Controllino | `<22,1>` | switches the output on Arduino pin 22 on (`0` = off) |
+| Hintpad → Controllino | `<RESET CONTROLLINO>` or `<999>` | reports the state of every input |
+| Controllino → Hintpad | `[A3,1]` | input A3 changed to HIGH (`0` = LOW) |
+| Controllino → Hintpad | `[R0,1]` / `[D3,0]` | output R0 was switched on / D3 off |
+
+Inputs and outputs are named with the IDs printed on the device. All input states are also reported on startup.
 
 ## Ethernet (MAXI / MEGA)
 
@@ -70,11 +103,14 @@ POST http://<hintpad-ip>:4010/api/external-logs
 - `<RESET CONTROLLINO>`, from either serial or LAN, and the startup also send the state of every input, just like over USB.
 - Hintpad IP: if the field is empty (the default), the Controllino uses the detected Hintpad. Enter an IP only to override it.
 - **Device name** is sent as `origin`. It always starts with `CTRL-` followed by the model, so Hintpad can identify all Controllino messages and their model. If the field is empty the name is `CTRL-MEGA` or `CTRL-MAXI`; entering `Lobby` gives `CTRL-MEGA-Lobby`. The part you enter can be up to 21 characters.
-- The collapsible **Debounce & short pulses** section of the settings page holds the per-input options below.
 - Hintpad treats every message whose `origin` starts with `CTRL` as a Controllino input: `[A3,1]` from `CTRL-MEGA-Lobby` switches the input A3 of that Controllino (see [Setup in Hintpad](#setup-in-hintpad)). These messages do not appear in Hintpad's *Room Events* panel and cannot be used as room event triggers.
+- Use **Send test event** to check the connection. It uses the saved settings, and the settings page shows whether Hintpad was reached. Hintpad only notes the event in its log (`node.log`); it does not appear in the *Room Events* panel.
+
+### Debounce and short pulses
+The collapsible **Debounce & short pulses** section of the settings page holds these per-input options:
+
 - **Debounce ms** (per input, default 250, range 0–5000): how long an input must stay stable before a change is reported (via USB and LAN). Lower it for fast, clean signals; keep it higher for mechanical contacts that bounce. On the MINI, change `debounceDefault` in the sketch instead.
 - **Short pulses** (IN0/IN1 only, off by default): switches the input to hardware-interrupt reading. A change is reported immediately and even very short pulses are caught. The debounce time then works as a lockout after each change. When it's off, IN0/IN1 behave like every other input. Not available on the MINI.
-- Use **Send test event** to check the connection. It uses the saved settings, and the settings page shows whether Hintpad was reached. Hintpad only notes the event in its log (`node.log`); it does not appear in the *Room Events* panel.
 
 ### Hintpad outgoing room events → Controllino outputs
 Set the Hintpad outgoing room event to `POST http://<controllino-ip>/`. The body can be any text. The Controllino always understands these texts in it, with no setup needed:
@@ -106,11 +142,13 @@ The Controllino answers `{"ok":true,"matched":<number of executed commands>}`.
 | `GET /cfg` · `POST /cfg` | read/save configuration (JSON / form-urlencoded) |
 | `GET /state` | current input/output states as JSON |
 | `POST /test` | sends a test room event to Hintpad |
+| `POST /set` | switches outputs from the live status (click an output); body e.g. `[R0,1]`, answers with the new states |
 
 ### Serial commands
 - `<NETINFO>`: prints the IP and Hintpad settings.
 - `<NETRESET>`: resets the network to DHCP, in case the Controllino can no longer be reached. Event settings are kept.
 
+### Security and settings storage
 > ⚠️ The settings page has no password. Run the Controllino in a closed escape-room network only.
 
 All settings are stored in EEPROM and survive power loss and firmware updates. To reset everything to defaults, change `CFG_MAGIC` in `ethfunc.h`.
