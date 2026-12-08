@@ -54,12 +54,25 @@ String currentVersion = "1.3.0";
 #include <Controllino.h>
 
 // ****************************** //
-// set up Controllino model here:
-// 1 = MINI
-// 2 = MAXI
-// 3 = MEGA
-#define CMODL 3
+// Controllino model: detected automatically from the board selected in the
+// IDE (Tools > Board > CONTROLLINO MINI / MAXI / MEGA).
+// 1 = MINI, 2 = MAXI, 3 = MEGA
+// To force a model, uncomment and set:
+// #define CMODL 3
 // ****************************** //
+#ifndef CMODL
+#if defined(CONTROLLINO_MINI)
+#define CMODL 1
+#elif defined(CONTROLLINO_MAXI)
+#define CMODL 2
+#elif defined(CONTROLLINO_MEGA)
+#define CMODL 3
+#elif defined(CONTROLLINO_MAXI_AUTOMATION)
+#error "CONTROLLINO MAXI Automation is not supported. Select CONTROLLINO MINI, MAXI or MEGA as board."
+#else
+#error "Unknown board. Select CONTROLLINO MINI, MAXI or MEGA under Tools > Board."
+#endif
+#endif
 
 #if CMODL == 1
 // MINI

@@ -56,10 +56,7 @@ Follow the [official installation guide](https://github.com/CONTROLLINO-PLC/CONT
 ### 4. Configure and Upload
 1. Download or clone this repository
 2. Open the `ControllinoSerial` sketch (`ControllinoSerial/ControllinoSerial.ino`)
-3. Set your Controllino model in the sketch:
-   ```cpp
-   #define CMODL 2  // 1=MINI, 2=MAXI, 3=MEGA
-   ```
+3. Select your board under **Tools → Board → CONTROLLINO MINI / MAXI / MEGA**. The sketch detects the model from this selection, so there is nothing to set in the code. (The MAXI Automation is not supported.)
 4. Compile and upload to your board
 
 ## USB Serial Protocol
