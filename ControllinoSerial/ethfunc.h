@@ -26,6 +26,8 @@
      POST /cfg     save configuration (form-urlencoded)
      GET  /state   current input/output states as JSON
      POST /test    send a test room event to Hintpad
+     POST /set     switch outputs from the settings page, body e.g. [R0,1];
+                   answers with the new states (sender is NOT taken as Hintpad)
      *    (other)  incoming room event -> rules
 */
 
@@ -857,6 +859,13 @@ void ethHandleClient(EthernetClient &c) {
     bool ok = sendToHintpad("Controllino test event");
     httpHead(o, 200, F("application/json"));
     o.print(ok ? F("{\"ok\":true}") : F("{\"ok\":false}"));
+  }
+  else if (post && !strcmp(path, "/set")) { // manual switching from the live status
+    static char body[64];
+    readBody(c, len, body, sizeof(body));
+    runDefaultOutputMessages(body);
+    httpHead(o, 200, F("application/json"));
+    sendState(o);
   }
   else if (!strcmp(path, "/favicon.ico")) {
     httpHead(o, 404, F("text/plain"));

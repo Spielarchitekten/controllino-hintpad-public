@@ -26,6 +26,7 @@ label{display:block;font-size:12px;color:#666;margin-bottom:2px}
 .io span{display:inline-block;min-width:36px;margin:2px;padding:2px 5px;border-radius:4px;font-size:12px;text-align:center}
 .gi{background:#eef4ff;border-color:#0969da!important}.gi b{color:#0550ae}.gi span{background:#d6e4fb}.gi .on{background:#0969da;color:#fff}
 .go{background:#fff6e5;border-color:#d4a72c!important}.go b{color:#7d4e00}.go span{background:#f5e3bd}.go .on{background:#e5830e;color:#fff}
+.go span{cursor:pointer;user-select:none;border:1px solid transparent}.go span:hover{border-color:#bf6b00}.go i{font-weight:400;font-style:normal;color:#9a6b1f}
 .dg{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
 .di{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;background:#f6f8fa;border-radius:4px;padding:4px 8px;font-size:12px;color:#555}
 .di b{width:30px;color:#1f2328}.di.w{grid-column:span 2}.di .q{margin-left:auto}.di input[type=number]{width:64px;padding:3px 5px}
@@ -38,7 +39,7 @@ input[type=checkbox]{width:auto;vertical-align:middle;margin:0 3px 0 0}.q{displa
 summary{cursor:pointer;font-weight:600;padding:4px 0}details[open] summary{margin-bottom:6px}
 </style></head><body><main>
 <header><h1>Controllino &#8644; Hintpad</h1><a class=h href="/help" title="Help">?</a></header>
-<section><h2>Live status</h2><div class=io><div class=gi><b>Inputs</b><div id=si>&hellip;</div></div><div class=go><b>Outputs</b><div id=so>&hellip;</div></div></div></section>
+<section><h2>Live status</h2><div class=io><div class=gi><b>Inputs</b><div id=si>&hellip;</div></div><div class=go><b>Outputs <i>&middot; click to switch</i></b><div id=so>&hellip;</div></div></div></section>
 <section><h2>Network</h2><div class=g>
 <div><label>Mode</label><select id=dhcp><option value=1>DHCP</option><option value=0>Static IP</option></select></div>
 <div><label>IP (static / DHCP fallback)</label><input id=ip></div><div><label>Subnet mask</label><input id=mask></div>
@@ -79,8 +80,12 @@ try{let r=await(await fetch('/cfg',{method:'POST',body:p})).json();
 msg(r.reinit?'Saved. Network restarts – reload the page at the new IP.':'Saved ✓')}catch(e){msg('Save failed')}}
 async function tst(){msg('sending…');try{let r=await(await fetch('/test',{method:'POST'})).json();
 msg(r.ok?'Test event sent ✓':'Hintpad not reachable (saved settings used)')}catch(e){msg('Error')}}
-async function st(){try{let s=await(await fetch('/state')).json(),b=(a,n)=>a.map((v,i)=>`<span class=${v?'on':''}>${n[i]}</span>`).join('');
-$('si').innerHTML=b(s.in,C.ins.map(i=>i[0]));$('so').innerHTML=b(s.out,C.outs)}catch(e){}setTimeout(st,1500)}
+let S;
+function draw(s){S=s;let b=(e,a,n,c)=>{if(e.children.length!=a.length)e.innerHTML=n.map((x,i)=>`<span${c?` onclick=sw(${i})`:''}>${x}</span>`).join('');
+a.forEach((v,i)=>{let x=e.children[i];x.className=v?'on':'';if(c)x.title='switch '+(v?'off':'on')})};
+b($('si'),s.in,C.ins.map(i=>i[0]));b($('so'),s.out,C.outs,1)}
+async function sw(i){try{draw(await(await fetch('/set',{method:'POST',body:`[${C.outs[i]},${S.out[i]?0:1}]`})).json())}catch(e){msg('Switching failed')}}
+async function st(){try{draw(await(await fetch('/state')).json())}catch(e){}setTimeout(st,1500)}
 load();
 </script></body></html>)rawliteral";
 
@@ -147,7 +152,7 @@ table{border-collapse:collapse;width:100%;margin:6px 0}td,th{padding:4px 6px;tex
 </ul></section>
 
 <section><h2>Live status</h2>
-<p>Shows the current state of all <b style="color:#0550ae">inputs</b> (blue) and <b style="color:#7d4e00">outputs</b> (orange), refreshed every 1.5&nbsp;s. Highlighted = HIGH / on.</p></section>
+<p>Shows the current state of all <b style="color:#0550ae">inputs</b> (blue) and <b style="color:#7d4e00">outputs</b> (orange), refreshed every 1.5&nbsp;s. Highlighted = HIGH / on. Click an output to switch it on or off (for testing; the same as sending <code>[R0,1]</code> / <code>[R0,0]</code>).</p></section>
 
 <section><h2>HTTP API</h2>
 <table><tr><th>Route<th>Description</tr>
@@ -157,5 +162,6 @@ table{border-collapse:collapse;width:100%;margin:6px 0}td,th{padding:4px 6px;tex
 <tr><td><code>GET /cfg</code> &middot; <code>POST /cfg</code><td>read (JSON) / save (form-urlencoded) the configuration</tr>
 <tr><td><code>GET /state</code><td>input/output states as JSON</tr>
 <tr><td><code>POST /test</code><td>send a test room event to Hintpad</tr>
+<tr><td><code>POST /set</code><td>switch outputs from the live status, body e.g. <code>[R0,1]</code>; answers with the new states</tr>
 <tr><td><code>POST /</code> (any other path)<td>commands from Hintpad, see above</tr></table></section>
 </main><script>document.querySelectorAll('.me').forEach(e=>e.textContent=location.host)</script></body></html>)rawliteral";
